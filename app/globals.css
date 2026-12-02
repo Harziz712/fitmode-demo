@@ -25,9 +25,41 @@ body {
   font-family: Arial, Helvetica, sans-serif;
 }
 
+html {
+  /* Keeps the page from jumping sideways when a modal locks scrolling */
+  scrollbar-gutter: stable;
+}
+
 @font-face {
   font-family: 'Digital';
   src: url('/font/digital.ttf') format('truetype');
+  font-display: swap;
+}
+
+/*
+ * Starting state for scroll/hero reveals (animated in by GSAP).
+ * Set in CSS so content never flashes visible before hydration.
+ * Users who prefer reduced motion simply see everything immediately.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  [data-reveal],
+  [data-hero] {
+    opacity: 0;
+    transform: translateY(32px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-gradient {
+    animation: none;
+  }
+
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
 }
 
 .font-digital {
@@ -48,4 +80,14 @@ body {
 
 .animate-gradient {
   animation: gradient 8s linear infinite;
+}
+
+@keyframes heartbeat {
+  0%, 40%, 100% { transform: scale(1); }
+  20% { transform: scale(1.25); }
+  30% { transform: scale(0.95); }
+}
+
+.animate-heartbeat {
+  animation: heartbeat 1.2s ease-in-out infinite;
 }

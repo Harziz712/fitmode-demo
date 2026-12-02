@@ -1,27 +1,26 @@
 import React from 'react'
 
 type LinkProps = {
-  key: String
-  item: String
-
+  item: string
+  href?: string
 }
 
-const FooterStylishLink = ( {item }:LinkProps) => {
+// Slides right with a growing dash on hover. Uses transforms only, so it's
+// smooth (the old version jumped padding-left, which re-lays out the page).
+const FooterStylishLink = ({ item, href = '#' }: LinkProps) => {
   return (
     <a
-      href="#"
-      className="block text-gray-300 hover:text-emerald-500 text-sm transition-colors duration-300 relative group"
-      onMouseEnter={(e) => {
-        e.currentTarget.style.paddingLeft = '8px';
-      }}
-      onMouseLeave={(e) => {
-        e.currentTarget.style.paddingLeft = '0px';
-      }}
+      href={href}
+      className="group relative block w-fit text-sm text-gray-300 transition-colors duration-300 hover:text-emerald-500"
     >
-      {item}
-      <span className="absolute left-0 top-1/2 transform -translate-y-1/2 w-0 h-0.5 bg-emerald-500 group-hover:w-2 transition-all duration-300"></span>
+      <span
+        aria-hidden
+        className="absolute left-0 top-1/2 h-0.5 w-2 -translate-y-1/2 origin-left scale-x-0 bg-emerald-500 transition-transform duration-300 group-hover:scale-x-100"
+      />
+      <span className="inline-block transition-transform duration-300 ease-out group-hover:translate-x-3">
+        {item}
+      </span>
     </a>
-
   )
 }
 
