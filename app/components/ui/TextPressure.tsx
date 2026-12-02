@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { prefersReducedMotion } from '../../lib/gsap';
 
 interface TextPressureProps {
     text?: string;
@@ -36,7 +37,7 @@ const TextPressure: React.FC<TextPressureProps> = ({
     minFontSize = 10,
 }) => {
     const containerRef = useRef<HTMLDivElement | null>(null);
-    const titleRef = useRef<HTMLHeadingElement | null>(null);
+    const titleRef = useRef<HTMLDivElement | null>(null);
     const spansRef = useRef<(HTMLSpanElement | null)[]>([]);
 
     const mouseRef = useRef({ x: 0, y: 0 });
@@ -53,34 +54,6 @@ const TextPressure: React.FC<TextPressureProps> = ({
         const dy = b.y - a.y;
         return Math.sqrt(dx * dx + dy * dy);
     };
-
-    useEffect(() => {
-        const handleMouseMove = (e: MouseEvent) => {
-            cursorRef.current.x = e.clientX;
-            cursorRef.current.y = e.clientY;
-        };
-        const handleTouchMove = (e: TouchEvent) => {
-            const t = e.touches[0];
-            cursorRef.current.x = t.clientX;
-            cursorRef.current.y = t.clientY;
-        };
-
-        window.addEventListener('mousemove', handleMouseMove);
-        window.addEventListener('touchmove', handleTouchMove, { passive: false });
-
-        if (containerRef.current) {
-            const { left, top, width, height } = containerRef.current.getBoundingClientRect();
-            mouseRef.current.x = left + width / 2;
-            mouseRef.current.y = top + height / 2;
-            cursorRef.current.x = mouseRef.current.x;
-            cursorRef.current.y = mouseRef.current.y;
-        }
-
-        return () => {
-            window.removeEventListener('mousemove', handleMouseMove);
-            window.removeEventListener('touchmove', handleTouchMove);
-        };
-    }, []);
 
     const setSize = () => {
         if (!containerRef.current || !titleRef.current) return;
@@ -112,47 +85,117 @@ const TextPressure: React.FC<TextPressureProps> = ({
         return () => window.removeEventListener('resize', setSize);
     }, [scale, text]);
 
+    /*
+     * The pressure effect. The old version ran a requestAnimationFrame loop
+     * forever (even off screen) and read every letter's layout 60 times a
+     * second. Now the loop only runs while the eased cursor is still moving
+     * AND the title is on screen, then goes idle until the next mouse/scroll.
+     */
     useEffect(() => {
-        let rafId: number;
-        const animate = () => {
-            mouseRef.current.x += (cursorRef.current.x - mouseRef.current.x) / 15;
-            mouseRef.current.y += (cursorRef.current.y - mouseRef.current.y) / 15;
+        const container = containerRef.current;
+        if (!container) return;
 
-            if (titleRef.current) {
-                const titleRect = titleRef.current.getBoundingClientRect();
-                const maxDist = titleRect.width / 2;
+        let rafId = 0;
+        let running = false;
+        let visible = true;
+        const reduceMotion = prefersReducedMotion();
 
-                spansRef.current.forEach((span) => {
-                    if (!span) return;
+        const update = () => {
+            const title = titleRef.current;
+            if (!title) return;
+            const maxDist = title.getBoundingClientRect().width / 2;
 
-                    const rect = span.getBoundingClientRect();
-                    const charCenter = {
-                        x: rect.x + rect.width / 2,
-                        y: rect.y + rect.height / 2,
-                    };
+            spansRef.current.forEach((span) => {
+                if (!span) return;
+                const rect = span.getBoundingClientRect();
+                const charCenter = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+                const d = dist(mouseRef.current, charCenter);
 
-                    const d = dist(mouseRef.current, charCenter);
+                const getAttr = (distance: number, minVal: number, maxVal: number) => {
+                    const val = maxVal - Math.abs((maxVal * distance) / maxDist);
+                    return Math.max(minVal, val + minVal);
+                };
 
-                    const getAttr = (distance: number, minVal: number, maxVal: number) => {
-                        const val = maxVal - Math.abs((maxVal * distance) / maxDist);
-                        return Math.max(minVal, val + minVal);
-                    };
+                const wdth = width ? Math.floor(getAttr(d, 5, 200)) : 100;
+                const wght = weight ? Math.floor(getAttr(d, 100, 900)) : 400;
+                const italVal = italic ? getAttr(d, 0, 1).toFixed(2) : '0';
+                const alphaVal = alpha ? getAttr(d, 0, 1).toFixed(2) : '1';
 
-                    const wdth = width ? Math.floor(getAttr(d, 5, 200)) : 100;
-                    const wght = weight ? Math.floor(getAttr(d, 100, 900)) : 400;
-                    const italVal = italic ? getAttr(d, 0, 1).toFixed(2) : '0';
-                    const alphaVal = alpha ? getAttr(d, 0, 1).toFixed(2) : '1';
-
-                    span.style.opacity = alphaVal;
-                    span.style.fontVariationSettings = `'wght' ${wght}, 'wdth' ${wdth}, 'ital' ${italVal}`;
-                });
-            }
-
-            rafId = requestAnimationFrame(animate);
+                span.style.opacity = alphaVal;
+                span.style.fontVariationSettings = `'wght' ${wght}, 'wdth' ${wdth}, 'ital' ${italVal}`;
+            });
         };
 
-        animate();
-        return () => cancelAnimationFrame(rafId);
+        const tick = () => {
+            const m = mouseRef.current;
+            const c = cursorRef.current;
+            m.x += (c.x - m.x) / 15;
+            m.y += (c.y - m.y) / 15;
+            update();
+
+            if (Math.abs(c.x - m.x) < 0.5 && Math.abs(c.y - m.y) < 0.5) {
+                running = false; // settled: go idle
+                return;
+            }
+            rafId = requestAnimationFrame(tick);
+        };
+
+        const start = () => {
+            if (reduceMotion) {
+                update();
+                return;
+            }
+            if (running || !visible) return;
+            running = true;
+            rafId = requestAnimationFrame(tick);
+        };
+
+        const handleMouseMove = (e: MouseEvent) => {
+            cursorRef.current.x = e.clientX;
+            cursorRef.current.y = e.clientY;
+            start();
+        };
+        const handleTouchMove = (e: TouchEvent) => {
+            const t = e.touches[0];
+            if (!t) return;
+            cursorRef.current.x = t.clientX;
+            cursorRef.current.y = t.clientY;
+            start();
+        };
+
+        // Start from the centre of the word
+        const { left, top, width: w, height: h } = container.getBoundingClientRect();
+        mouseRef.current = { x: left + w / 2, y: top + h / 2 };
+        cursorRef.current = { ...mouseRef.current };
+
+        const observer = new IntersectionObserver(([entry]) => {
+            visible = entry.isIntersecting;
+            if (!visible) {
+                cancelAnimationFrame(rafId);
+                running = false;
+            } else {
+                start();
+            }
+        });
+        observer.observe(container);
+
+        window.addEventListener('mousemove', handleMouseMove, { passive: true });
+        // passive: a non-passive touchmove listener on window blocks scrolling on phones
+        window.addEventListener('touchmove', handleTouchMove, { passive: true });
+        // letters move on screen when the page scrolls, so re-settle then too
+        window.addEventListener('scroll', start, { passive: true });
+        window.addEventListener('resize', start);
+        document.fonts?.ready.then(start);
+        start();
+
+        return () => {
+            cancelAnimationFrame(rafId);
+            observer.disconnect();
+            window.removeEventListener('mousemove', handleMouseMove);
+            window.removeEventListener('touchmove', handleTouchMove);
+            window.removeEventListener('scroll', start);
+            window.removeEventListener('resize', start);
+        };
     }, [width, weight, italic, alpha, chars.length]);
 
     return (
@@ -182,7 +225,8 @@ const TextPressure: React.FC<TextPressureProps> = ({
         }
       `}</style>
 
-            <h1
+            {/* A div, not an h1: this sits inside the hero's h1 and headings can't nest */}
+            <div
                 ref={titleRef}
                 className={`text-pressure-title ${className} ${flex ? 'flex justify-between' : ''
                     } ${stroke ? 'stroke' : ''} uppercase text-center`}
@@ -207,7 +251,7 @@ const TextPressure: React.FC<TextPressureProps> = ({
                         {char}
                     </span>
                 ))}
-            </h1>
+            </div>
         </div>
     );
 };
